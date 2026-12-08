@@ -1,6 +1,6 @@
 [package]
 name = "wikibase_rest_api"
-version = "0.4.1"
+version = "0.4.2"
 authors = ["Magnus Manske <magnusmanske@proton.me>"]
 edition = "2021"
 rust-version = "1.87"
