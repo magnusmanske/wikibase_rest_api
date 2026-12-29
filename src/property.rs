@@ -48,11 +48,21 @@ impl FromJson for Property {
             .as_str()
             .ok_or_else(|| RestApiError::MissingOrInvalidField {
                 field: "id".to_string(),
-                j: j.clone(),
+                j: j.to_owned(),
             })?;
+        let data_type = match &j["data_type"] {
+            Value::Null => None,
+            Value::String(s) => Some(DataType::new(s.as_str())),
+            _ => {
+                return Err(RestApiError::MissingOrInvalidField {
+                    field: "data_type".to_string(),
+                    j: j.to_owned(),
+                })
+            }
+        };
         Ok(Self {
             id: EntityId::property(id),
-            data_type: j["data_type"].as_str().map(DataType::new),
+            data_type,
             labels: Labels::from_json_or_default(&j["labels"])?,
             descriptions: Descriptions::from_json_or_default(&j["descriptions"])?,
             aliases: Aliases::from_json_or_default(&j["aliases"])?,
@@ -260,6 +270,22 @@ mod tests {
         let property = Property::from_json(&v).unwrap();
         assert_eq!(property.data_type(), Some(&DataType::Other("edtf".into())));
         assert_eq!(serde_json::to_value(&property).unwrap(), v);
+    }
+
+    #[test]
+    fn test_invalid_data_type_is_rejected() {
+        let v = json!({"id": "P1", "data_type": 42});
+        assert!(matches!(
+            Property::from_json(&v),
+            Err(RestApiError::MissingOrInvalidField { field, .. }) if field == "data_type"
+        ));
+        // A null or absent data type is fine and yields `None`.
+        assert_eq!(
+            Property::from_json(&json!({"id": "P1"}))
+                .unwrap()
+                .data_type(),
+            None
+        );
     }
 
     #[test]
