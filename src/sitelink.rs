@@ -74,24 +74,30 @@ impl Sitelink {
     fn string_from_json_header_info(j: &Value, key: &str) -> Result<String, RestApiError> {
         j[key]
             .as_str()
-            .ok_or(RestApiError::MissingOrInvalidField {
+            .map(str::to_string)
+            .ok_or_else(|| RestApiError::MissingOrInvalidField {
                 field: key.to_string(),
-                j: j.clone(),
+                j: j.to_owned(),
             })
-            .map(|s| s.to_string())
     }
 
     fn badges_from_json_header_info(j: &Value) -> Result<Vec<String>, RestApiError> {
-        Ok(j["badges"]
+        j["badges"]
             .as_array()
-            .ok_or(RestApiError::MissingOrInvalidField {
+            .ok_or_else(|| RestApiError::MissingOrInvalidField {
                 field: "badges".to_string(),
-                j: j.clone(),
+                j: j.to_owned(),
             })?
             .iter()
-            .filter_map(|b| b.as_str())
-            .map(|s| s.to_string())
-            .collect())
+            .map(|badge| {
+                badge.as_str().map(str::to_string).ok_or_else(|| {
+                    RestApiError::MissingOrInvalidField {
+                        field: "badges".to_string(),
+                        j: badge.to_owned(),
+                    }
+                })
+            })
+            .collect()
     }
 
     /// Create a new sitelink from a JSON object with header info
@@ -100,10 +106,19 @@ impl Sitelink {
         j: &Value,
         header_info: HeaderInfo,
     ) -> Result<Self, RestApiError> {
-        let wiki = wiki.into().to_string();
+        let wiki = wiki.into();
         let title = Self::string_from_json_header_info(j, "title")?;
         let badges = Self::badges_from_json_header_info(j)?;
-        let url = Some(Self::string_from_json_header_info(j, "url")?);
+        let url = match &j["url"] {
+            Value::Null => None,
+            Value::String(url) => Some(url.clone()),
+            _ => {
+                return Err(RestApiError::MissingOrInvalidField {
+                    field: "url".to_string(),
+                    j: j.to_owned(),
+                })
+            }
+        };
         let mut ret = Sitelink::new_complete(wiki, title, badges, url);
         ret.header_info = header_info;
         Ok(ret)
@@ -320,6 +335,30 @@ mod tests {
             sitelink.url(),
             Some("https://en.wikipedia.org/wiki/Douglas_Adams")
         );
+    }
+
+    #[test]
+    fn test_sitelink_from_json_without_url() {
+        let j = json!({"title": "Douglas Adams", "badges": []});
+        let sitelink = Sitelink::from_json("enwiki", &j).unwrap();
+        assert_eq!(sitelink.url(), None);
+        assert!(matches!(
+            Sitelink::from_json("enwiki", &json!({"title": "Foo", "badges": [], "url": 5})),
+            Err(RestApiError::MissingOrInvalidField { field, .. }) if field == "url"
+        ));
+    }
+
+    #[test]
+    fn test_sitelink_from_json_rejects_non_string_badge() {
+        let j = json!({
+            "title": "Douglas Adams",
+            "badges": ["Q17437796", 42],
+            "url": "https://en.wikipedia.org/wiki/Douglas_Adams"
+        });
+        assert!(matches!(
+            Sitelink::from_json("enwiki", &j),
+            Err(RestApiError::MissingOrInvalidField { field, .. }) if field == "badges"
+        ));
     }
 
     #[test]
