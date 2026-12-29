@@ -102,48 +102,36 @@ pub struct Search {
 }
 
 impl Search {
-    pub fn items<S: Into<String>>(q: S, language: Language) -> Self {
+    fn new<S: Into<String>>(
+        entity_type: EntityType,
+        kind: SearchKind,
+        q: S,
+        language: Language,
+    ) -> Self {
         Self {
-            entity_type: EntityType::Item,
-            kind: SearchKind::Search,
+            entity_type,
+            kind,
             q: q.into(),
             language,
             limit: None,
             offset: None,
         }
+    }
+
+    pub fn items<S: Into<String>>(q: S, language: Language) -> Self {
+        Self::new(EntityType::Item, SearchKind::Search, q, language)
     }
 
     pub fn properties<S: Into<String>>(q: S, language: Language) -> Self {
-        Self {
-            entity_type: EntityType::Property,
-            kind: SearchKind::Search,
-            q: q.into(),
-            language,
-            limit: None,
-            offset: None,
-        }
+        Self::new(EntityType::Property, SearchKind::Search, q, language)
     }
 
     pub fn suggest_items<S: Into<String>>(q: S, language: Language) -> Self {
-        Self {
-            entity_type: EntityType::Item,
-            kind: SearchKind::Suggest,
-            q: q.into(),
-            language,
-            limit: None,
-            offset: None,
-        }
+        Self::new(EntityType::Item, SearchKind::Suggest, q, language)
     }
 
     pub fn suggest_properties<S: Into<String>>(q: S, language: Language) -> Self {
-        Self {
-            entity_type: EntityType::Property,
-            kind: SearchKind::Suggest,
-            q: q.into(),
-            language,
-            limit: None,
-            offset: None,
-        }
+        Self::new(EntityType::Property, SearchKind::Suggest, q, language)
     }
 
     pub const fn with_limit(mut self, limit: SearchLimit) -> Self {
@@ -159,7 +147,7 @@ impl Search {
     async fn generate_json_request(&self, api: &RestApi) -> Result<reqwest::Request, RestApiError> {
         let path = self.get_my_rest_api_path();
         let mut params = HashMap::new();
-        params.insert("q".to_string(), self.q.to_string());
+        params.insert("q".to_string(), self.q.clone());
         params.insert("language".to_string(), self.language.to_string());
         if let Some(limit) = &self.limit {
             params.insert("limit".to_string(), format!("{limit}"));

@@ -17,8 +17,7 @@ impl EntityId {
     pub const fn id(&self) -> Result<&String, RestApiError> {
         match self {
             EntityId::None => Err(RestApiError::IsNone),
-            EntityId::Item(id) => Ok(id),
-            EntityId::Property(id) => Ok(id),
+            EntityId::Item(id) | EntityId::Property(id) => Ok(id),
         }
     }
 
@@ -27,7 +26,7 @@ impl EntityId {
         match self {
             EntityId::Item(_) => Ok("items"),
             EntityId::Property(_) => Ok("properties"),
-            _ => Err(RestApiError::IsNone),
+            EntityId::None => Err(RestApiError::IsNone),
         }
     }
 
@@ -45,7 +44,7 @@ impl EntityId {
         match self {
             EntityId::Item(_) => Ok("item"),
             EntityId::Property(_) => Ok("property"),
-            _ => Err(RestApiError::IsNone),
+            EntityId::None => Err(RestApiError::IsNone),
         }
     }
 

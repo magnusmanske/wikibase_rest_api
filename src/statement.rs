@@ -172,10 +172,11 @@ impl Statement {
     /// ```no_run
     /// use wikibase_rest_api::prelude::*;
     /// #[tokio::main]
-    /// async fn main() {
-    ///     let api = RestApi::wikidata().unwrap();
-    ///     let statement = Statement::get("Q42$F078E5B3-F9A8-480E-B7AC-D97778CBBEF9", &api).await.unwrap();
+    /// async fn main() -> Result<(), RestApiError> {
+    ///     let api = RestApi::wikidata()?;
+    ///     let statement = Statement::get("Q42$F078E5B3-F9A8-480E-B7AC-D97778CBBEF9", &api).await?;
     ///     println!("{:?}", statement);
+    ///     Ok(())
     /// }
     /// ```
     pub async fn get(statement_id: &str, api: &RestApi) -> Result<Self, RestApiError> {
@@ -222,11 +223,12 @@ impl Statement {
     /// ```no_run
     /// use wikibase_rest_api::prelude::*;
     /// #[tokio::main]
-    /// async fn main() {
-    ///     let api = RestApi::wikidata().unwrap(); // Use Wikidata API
-    ///     let mut statement = Statement::get("Q42$F078E5B3-F9A8-480E-B7AC-D97778CBBEF9", &api).await.unwrap();
+    /// async fn main() -> Result<(), RestApiError> {
+    ///     let api = RestApi::wikidata()?; // Use Wikidata API
+    ///     let mut statement = Statement::get("Q42$F078E5B3-F9A8-480E-B7AC-D97778CBBEF9", &api).await?;
     ///     statement.set_rank(StatementRank::Preferred);
-    ///     statement = statement.put(&api).await.unwrap(); // Replace the statement
+    ///     statement = statement.put(&api).await?; // Replace the statement
+    ///     Ok(())
     /// }
     /// ```
     pub async fn put(&self, api: &RestApi) -> Result<Self, RestApiError> {
@@ -371,7 +373,7 @@ impl FromJson for Statement {
         let property = PropertyType::from_json(&j["property"])?;
         let value = StatementValue::from_json(&j["value"])?;
         Ok(Statement {
-            statement_id: Some(id.to_string()),
+            statement_id: Some(id),
             property,
             rank,
             value,
@@ -386,10 +388,7 @@ impl FromJson for Statement {
 impl Statement {
     /// Generates a patch to transform `other` into `self`
     pub fn patch(&self, other: &Self) -> Result<StatementPatch, RestApiError> {
-        let statement_id = match self.statement_id {
-            Some(ref id) => id,
-            None => return Err(RestApiError::MissingId),
-        };
+        let statement_id = self.statement_id.as_ref().ok_or(RestApiError::MissingId)?;
         let mut patch = StatementPatch::new(statement_id);
         *patch.patch_mut() = PatchEntry::diff(other, self, "StatementPatch")?;
         Ok(patch)
