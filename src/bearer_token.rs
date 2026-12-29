@@ -1,7 +1,10 @@
 use crate::{RestApi, RestApiError};
 use reqwest::Request;
 use serde_json::Value;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 /// The default time to wait until bearer token is renewed. API says 4h so setting it to 3h50min
 const DEFAULT_RENEWAL_INTERVAL: Duration = Duration::from_secs((3 * 60 + 50) * 60);
@@ -12,7 +15,7 @@ pub struct BearerToken {
     client_secret: Option<String>,
     access_token: Option<String>,
     refresh_token: Option<String>,
-    last_update: Option<std::time::Instant>,
+    last_update: Option<Instant>,
     /// `None` means "use `DEFAULT_RENEWAL_INTERVAL`".
     renewal_interval: Option<Duration>,
 }
@@ -25,16 +28,19 @@ impl BearerToken {
 
     /// For non-owner-only clients, returns a URL to send the user to login and authorize the client.
     /// Upon authorizing, the user will be redirected to the URL with a code, which can be exchanged for an access token, via `get_access_token`.
+    /// # Errors
+    /// Returns an error if the client ID is missing or the API URL cannot be parsed.
     pub fn authorization_code_url(&self, api: &RestApi) -> Result<String, RestApiError> {
         let client_id = self
             .client_id
             .as_ref()
             .ok_or(RestApiError::ClientIdRequired)?;
-        Ok(format!(
-            "{}/oauth2/authorize?client_id={}&response_type=code",
-            api.api_url(),
-            client_id
-        ))
+        let mut url = reqwest::Url::parse(&format!("{}/oauth2/authorize", api.api_url()))
+            .map_err(|_| RestApiError::RestApiUrlInvalid(api.api_url().to_string()))?;
+        url.query_pairs_mut()
+            .append_pair("client_id", client_id)
+            .append_pair("response_type", "code");
+        Ok(url.to_string())
     }
 
     /// Returns the renewal interval for the `OAuth2` bearer token.
@@ -52,46 +58,55 @@ impl BearerToken {
         self.client_secret.as_deref()
     }
 
+    /// Returns the `OAuth2` client credentials, or an error naming the first missing one.
+    fn oauth2_credentials(&self) -> Result<(&str, &str), RestApiError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(RestApiError::ClientIdRequired)?;
+        let client_secret = self
+            .client_secret
+            .as_deref()
+            .ok_or(RestApiError::ClientSecretRequired)?;
+        Ok((client_id, client_secret))
+    }
+
+    /// Builds a form-encoded POST to the `OAuth2` token endpoint.
+    fn token_request(
+        &self,
+        api: &RestApi,
+        params: &HashMap<String, String>,
+    ) -> Result<Request, RestApiError> {
+        let headers = api.headers_from_token(self)?;
+        let url = format!("{}/oauth2/access_token", api.api_url());
+        Ok(api
+            .client()
+            .post(url)
+            .headers(headers)
+            .form(params)
+            .build()?)
+    }
+
     fn generate_get_access_token_parameters(
         &self,
         code: &str,
     ) -> Result<HashMap<String, String>, RestApiError> {
-        let client_id = self
-            .client_id
-            .as_ref()
-            .ok_or(RestApiError::ClientIdRequired)?;
-        let client_secret = self
-            .client_secret
-            .as_ref()
-            .ok_or(RestApiError::ClientSecretRequired)?;
-
+        let (client_id, client_secret) = self.oauth2_credentials()?;
         Ok(HashMap::from([
             ("grant_type".to_string(), "authorization_code".to_string()),
-            ("client_id".to_string(), client_id.clone()),
-            ("client_secret".to_string(), client_secret.clone()),
+            ("client_id".to_string(), client_id.to_string()),
+            ("client_secret".to_string(), client_secret.to_string()),
             ("code".to_string(), code.to_string()),
         ]))
     }
 
-    async fn generate_get_access_token_request(
+    fn generate_get_access_token_request(
         &self,
         api: &RestApi,
         code: &str,
     ) -> Result<Request, RestApiError> {
         let params = self.generate_get_access_token_parameters(code)?;
-        let headers = api.headers_from_token(self).await?;
-        let url = format!("{}/oauth2/access_token", api.api_url());
-        let mut request = api
-            .client()
-            .post(url)
-            .headers(headers)
-            .form(&params)
-            .build()?;
-        request.headers_mut().insert(
-            reqwest::header::CONTENT_TYPE,
-            "application/x-www-form-urlencoded".parse()?,
-        );
-        Ok(request)
+        self.token_request(api, &params)
     }
 
     /// Exchanges a code for an access token
@@ -103,7 +118,7 @@ impl BearerToken {
         api: &RestApi,
         code: &str,
     ) -> Result<(), RestApiError> {
-        let request = self.generate_get_access_token_request(api, code).await?;
+        let request = self.generate_get_access_token_request(api, code)?;
         self.execute_token_request(api, request).await
     }
 
@@ -120,11 +135,11 @@ impl BearerToken {
             return Err(RestApiError::from_response(response).await);
         }
         let j: Value = response.json().await?;
-        self.set_tokens_from_json(j)
+        self.set_tokens_from_json(&j)
     }
 
     /// Sets the `OAuth2` bearer token and refresh token from a JSON response
-    fn set_tokens_from_json(&mut self, j: Value) -> Result<(), RestApiError> {
+    fn set_tokens_from_json(&mut self, j: &Value) -> Result<(), RestApiError> {
         let access_token = j["access_token"]
             .as_str()
             .ok_or(RestApiError::AccessTokenRequired)?
@@ -137,7 +152,7 @@ impl BearerToken {
         self.renewal_interval = j["expires_in"]
             .as_u64()
             .filter(|&secs| secs > 0)
-            .map(|secs| Duration::from_secs(secs / 10 * 9));
+            .map(|secs| Duration::from_secs(secs.saturating_mul(9) / 10));
         self.set_tokens(Some(access_token), Some(refresh_token));
         self.touch_access_token();
         Ok(())
@@ -145,7 +160,7 @@ impl BearerToken {
 
     /// Updates the last bearer token update time to current time
     fn touch_access_token(&mut self) {
-        self.last_update = Some(std::time::Instant::now());
+        self.last_update = Some(Instant::now());
     }
 
     pub fn refresh_token(&self) -> Option<&str> {
@@ -198,52 +213,27 @@ impl BearerToken {
 
     /// Check if last bearer token update is within the renewal interval
     fn does_access_token_need_updating(&self) -> bool {
-        if let Some(last_update) = self.last_update {
-            let elapsed = last_update.elapsed();
-            if elapsed < self.access_token_renewal_interval() {
-                return false;
-            }
-        }
-        true
+        self.last_update
+            .is_none_or(|last_update| last_update.elapsed() >= self.access_token_renewal_interval())
     }
 
     fn get_renew_access_token_parameters(&self) -> Result<HashMap<String, String>, RestApiError> {
-        let client_id = self
-            .client_id
-            .as_ref()
-            .ok_or(RestApiError::ClientIdRequired)?;
-        let client_secret = self
-            .client_secret
-            .as_ref()
-            .ok_or(RestApiError::ClientSecretRequired)?;
+        let (client_id, client_secret) = self.oauth2_credentials()?;
         let refresh_token = self
             .refresh_token
             .as_ref()
             .ok_or(RestApiError::RefreshTokenRequired)?;
         Ok(HashMap::from([
-            ("client_id".to_string(), client_id.clone()),
-            ("client_secret".to_string(), client_secret.clone()),
+            ("client_id".to_string(), client_id.to_string()),
+            ("client_secret".to_string(), client_secret.to_string()),
             ("grant_type".to_string(), "refresh_token".to_string()),
             ("refresh_token".to_string(), refresh_token.clone()),
         ]))
     }
 
-    async fn get_renew_access_token_request(&self, api: &RestApi) -> Result<Request, RestApiError> {
+    fn get_renew_access_token_request(&self, api: &RestApi) -> Result<Request, RestApiError> {
         let params = self.get_renew_access_token_parameters()?;
-        let headers = api.headers_from_token(self).await?;
-        let url = format!("{}/oauth2/access_token", api.api_url());
-        let mut request = api
-            .client()
-            .post(url)
-            .headers(headers)
-            .form(&params)
-            .build()?;
-
-        request.headers_mut().insert(
-            reqwest::header::CONTENT_TYPE,
-            "application/x-www-form-urlencoded".parse()?,
-        );
-        Ok(request)
+        self.token_request(api, &params)
     }
 
     /// Refresh the `OAuth2` bearer token for Non-owner-only clients
@@ -251,7 +241,7 @@ impl BearerToken {
         if !self.does_access_token_need_updating() {
             return Ok(());
         }
-        let request = self.get_renew_access_token_request(api).await?;
+        let request = self.get_renew_access_token_request(api)?;
         self.execute_token_request(api, request).await
     }
 }
@@ -320,7 +310,7 @@ mod tests {
             "refresh_token": "bar",
             "expires_in": 3600,
         });
-        token.set_tokens_from_json(j).unwrap();
+        token.set_tokens_from_json(&j).unwrap();
         assert_eq!(token.get(), Some("foo"));
         assert_eq!(token.refresh_token(), Some("bar"));
         assert_eq!(
@@ -541,7 +531,7 @@ mod tests {
         let mut token = BearerToken::default();
         let j = serde_json::json!({"access_token": "foo"});
         assert!(matches!(
-            token.set_tokens_from_json(j),
+            token.set_tokens_from_json(&j),
             Err(RestApiError::RefreshTokenRequired)
         ));
     }
@@ -563,7 +553,7 @@ mod tests {
         let mut token = BearerToken::default();
         token.set_renewal_interval(Duration::from_secs(1));
         let j = json!({"access_token": "a", "refresh_token": "r"});
-        token.set_tokens_from_json(j).unwrap();
+        token.set_tokens_from_json(&j).unwrap();
         assert_eq!(
             token.access_token_renewal_interval(),
             DEFAULT_RENEWAL_INTERVAL

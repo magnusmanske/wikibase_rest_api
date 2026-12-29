@@ -158,7 +158,11 @@ impl RestApi {
 
     /// Parses a `Retry-After` header, supporting both delta-seconds and HTTP-date forms.
     fn retry_after(response: &reqwest::Response) -> Option<Duration> {
-        let value = response.headers().get("Retry-After")?.to_str().ok()?;
+        let value = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)?
+            .to_str()
+            .ok()?;
         if let Ok(seconds) = value.parse::<u64>() {
             return Some(Duration::from_secs(seconds));
         }
@@ -214,9 +218,7 @@ impl RestApi {
     /// (e.g. `"wikibase-entityid"`).
     /// # Errors
     /// Returns an error if the request fails or the response cannot be parsed.
-    pub async fn get_property_data_types(
-        &self,
-    ) -> Result<std::collections::HashMap<String, String>, RestApiError> {
+    pub async fn get_property_data_types(&self) -> Result<HashMap<String, String>, RestApiError> {
         let request = self
             .wikibase_request_builder("/property-data-types", HashMap::new(), reqwest::Method::GET)
             .await?
@@ -262,7 +264,7 @@ impl RestApi {
 
     /// Returns a `HeaderMap` with the user agent and `OAuth2` bearer token (if present).
     /// Only available internally.
-    pub(crate) async fn headers_from_token(
+    pub(crate) fn headers_from_token(
         &self,
         token: &BearerToken,
     ) -> Result<HeaderMap, RestApiError> {
@@ -322,7 +324,7 @@ impl RestApi {
     /// Returns a `HeaderMap` with the user agent and `OAuth2` bearer token (if present)
     async fn headers(&self) -> Result<HeaderMap, RestApiError> {
         let token = self.token.read().await;
-        self.headers_from_token(&token).await
+        self.headers_from_token(&token)
     }
 
     pub(crate) const fn default_max_retries() -> u32 {
@@ -572,7 +574,7 @@ mod tests {
             .build()
             .unwrap();
         let token = api.token.read().await;
-        let headers = api.headers_from_token(&token).await.unwrap();
+        let headers = api.headers_from_token(&token).unwrap();
         assert_eq!(
             headers
                 .get(reqwest::header::AUTHORIZATION)
