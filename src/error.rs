@@ -82,9 +82,9 @@ pub enum RestApiError {
     #[error("Access token required")]
     AccessTokenRequired,
     #[error("Reqwest Error: {0}")]
-    Reqwest(reqwest::Error),
+    Reqwest(#[source] reqwest::Error),
     #[error("Invalid header value: {0}")]
-    InvalidHeaderValue(InvalidHeaderValue),
+    InvalidHeaderValue(#[source] InvalidHeaderValue),
     #[error("Method {method} not implemented for path {path} in REST API")]
     NotImplementedInRestApi {
         method: reqwest::Method,
@@ -107,7 +107,7 @@ pub enum RestApiError {
     #[error("Unknown value: {0}")]
     UnknownValue(String),
     #[error("Serde JSON error: {0}")]
-    SerdeJson(serde_json::Error),
+    SerdeJson(#[source] serde_json::Error),
     #[error("Unknown statement rank: {0}")]
     UnknownStatementRank(String),
     #[error("API not set")]
@@ -352,5 +352,19 @@ mod tests {
             rest_api_error.to_string(),
             "Serde JSON error: EOF while parsing an object at line 1 column 1"
         );
+    }
+
+    #[test]
+    fn test_wrapped_errors_expose_source() {
+        use std::error::Error;
+
+        let json_error: RestApiError = serde_json::from_str::<Value>("{").unwrap_err().into();
+        assert!(json_error.source().is_some());
+
+        let header_error: RestApiError = HeaderValue::from_str("\u{0}").unwrap_err().into();
+        assert!(header_error.source().is_some());
+
+        // A variant that does not wrap an error has no source.
+        assert!(RestApiError::MissingId.source().is_none());
     }
 }
