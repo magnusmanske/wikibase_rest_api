@@ -1,6 +1,6 @@
 use crate::RestApiError;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Represents the Gregorian calendar model.
 pub const GREGORIAN_CALENDAR: &str = "http://www.wikidata.org/entity/Q1985727";
@@ -163,18 +163,18 @@ impl Serialize for StatementValueContent {
         S: Serializer,
     {
         match &self {
-            StatementValueContent::String(text) => serialize_text(text, serializer),
+            StatementValueContent::String(text) => serialize_text(serializer, text),
             StatementValueContent::Time {
                 time,
                 precision,
                 calendarmodel,
-            } => serailize_time(serializer, time, precision, calendarmodel),
+            } => serialize_time(serializer, time, *precision, calendarmodel),
             StatementValueContent::Location {
                 latitude,
                 longitude,
                 precision,
                 globe,
-            } => serialize_location(serializer, latitude, longitude, precision, globe),
+            } => serialize_location(serializer, *latitude, *longitude, *precision, globe),
             StatementValueContent::Quantity { amount, unit } => {
                 serialize_quantity(serializer, amount, unit)
             }
@@ -185,21 +185,18 @@ impl Serialize for StatementValueContent {
     }
 }
 
-fn serialize_text<S>(
-    text: &String,
-    serializer: S,
-) -> Result<<S as Serializer>::Ok, <S as Serializer>::Error>
+fn serialize_text<S>(serializer: S, text: &str) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
-    json!(text).serialize(serializer)
+    serializer.serialize_str(text)
 }
 
 fn serialize_monolingual_text<S>(
     serializer: S,
-    language: &String,
-    text: &String,
-) -> Result<<S as Serializer>::Ok, <S as Serializer>::Error>
+    language: &str,
+    text: &str,
+) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
@@ -209,11 +206,7 @@ where
     s.end()
 }
 
-fn serialize_quantity<S>(
-    serializer: S,
-    amount: &String,
-    unit: &String,
-) -> Result<<S as Serializer>::Ok, <S as Serializer>::Error>
+fn serialize_quantity<S>(serializer: S, amount: &str, unit: &str) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
@@ -225,32 +218,32 @@ where
 
 fn serialize_location<S>(
     serializer: S,
-    latitude: &f64,
-    longitude: &f64,
-    precision: &f64,
-    globe: &String,
-) -> Result<<S as Serializer>::Ok, <S as Serializer>::Error>
+    latitude: f64,
+    longitude: f64,
+    precision: f64,
+    globe: &str,
+) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
     let mut s = serializer.serialize_struct("StatementValueContent", 4)?;
-    s.serialize_field("latitude", latitude)?;
-    s.serialize_field("longitude", longitude)?;
-    s.serialize_field("precision", precision)?;
+    s.serialize_field("latitude", &latitude)?;
+    s.serialize_field("longitude", &longitude)?;
+    s.serialize_field("precision", &precision)?;
     s.serialize_field("globe", globe)?;
     s.end()
 }
 
-fn serailize_time<S>(
+fn serialize_time<S>(
     serializer: S,
-    time: &String,
-    precision: &TimePrecision,
-    calendarmodel: &String,
-) -> Result<<S as Serializer>::Ok, <S as Serializer>::Error>
+    time: &str,
+    precision: TimePrecision,
+    calendarmodel: &str,
+) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
-    let precision = *precision as u8;
+    let precision = precision as u8;
     let mut s = serializer.serialize_struct("StatementValueContent", 3)?;
     s.serialize_field("time", time)?;
     s.serialize_field("precision", &precision)?;
@@ -261,6 +254,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn test_from_u8_conversion() {
