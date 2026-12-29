@@ -1,5 +1,7 @@
 use crate::RestApiError;
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::{
+    HeaderMap, HeaderValue, IF_MATCH, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_UNMODIFIED_SINCE,
+};
 use std::time::SystemTime;
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -30,21 +32,21 @@ impl RevisionMatch {
     pub fn modify_headers(&self, headers: &mut HeaderMap) -> Result<(), RestApiError> {
         if let Some(date) = self.modified_since_date {
             let hv = HeaderValue::from_str(&httpdate::fmt_http_date(date))?;
-            headers.insert("If-Modified-Since", hv);
+            headers.insert(IF_MODIFIED_SINCE, hv);
         }
         if let Some(date) = self.unmodified_since_date {
             let hv = HeaderValue::from_str(&httpdate::fmt_http_date(date))?;
-            headers.insert("If-Unmodified-Since", hv);
+            headers.insert(IF_UNMODIFIED_SINCE, hv);
         }
         if let Some(value) =
             Self::build_etag_header(&self.unmodified_since_revisions, &self.if_match)
         {
-            headers.insert("If-Match", HeaderValue::from_str(&value)?);
+            headers.insert(IF_MATCH, HeaderValue::from_str(&value)?);
         }
         if let Some(value) =
             Self::build_etag_header(&self.modified_since_revisions, &self.if_none_match)
         {
-            headers.insert("If-None-Match", HeaderValue::from_str(&value)?);
+            headers.insert(IF_NONE_MATCH, HeaderValue::from_str(&value)?);
         }
         Ok(())
     }
@@ -150,11 +152,11 @@ mod tests {
         let mut headers = HeaderMap::new();
         rm.modify_headers(&mut headers).unwrap();
 
-        let if_match = headers.get("If-Match").unwrap().to_str().unwrap();
+        let if_match = headers.get(IF_MATCH).unwrap().to_str().unwrap();
         assert!(if_match.contains(r#""12345""#));
         assert!(if_match.contains(r#""67890""#));
         assert!(if_match.contains(r#""extra""#));
-        assert!(headers.get("If-None-Match").is_none());
+        assert!(headers.get(IF_NONE_MATCH).is_none());
     }
 
     #[test]
@@ -165,9 +167,9 @@ mod tests {
         let mut headers = HeaderMap::new();
         rm.modify_headers(&mut headers).unwrap();
 
-        let if_none_match = headers.get("If-None-Match").unwrap().to_str().unwrap();
+        let if_none_match = headers.get(IF_NONE_MATCH).unwrap().to_str().unwrap();
         assert!(if_none_match.contains(r#""99999""#));
-        assert!(headers.get("If-Match").is_none());
+        assert!(headers.get(IF_MATCH).is_none());
     }
 
     #[test]
@@ -175,10 +177,10 @@ mod tests {
         let rm = RevisionMatch::default();
         let mut headers = HeaderMap::new();
         rm.modify_headers(&mut headers).unwrap();
-        assert!(headers.get("If-Match").is_none());
-        assert!(headers.get("If-None-Match").is_none());
-        assert!(headers.get("If-Modified-Since").is_none());
-        assert!(headers.get("If-Unmodified-Since").is_none());
+        assert!(headers.get(IF_MATCH).is_none());
+        assert!(headers.get(IF_NONE_MATCH).is_none());
+        assert!(headers.get(IF_MODIFIED_SINCE).is_none());
+        assert!(headers.get(IF_UNMODIFIED_SINCE).is_none());
     }
 
     #[test]
@@ -194,15 +196,11 @@ mod tests {
         rm.modify_headers(&mut headers).unwrap();
 
         assert_eq!(
-            headers.get("If-Modified-Since").unwrap().to_str().unwrap(),
+            headers.get(IF_MODIFIED_SINCE).unwrap().to_str().unwrap(),
             httpdate::fmt_http_date(modified)
         );
         assert_eq!(
-            headers
-                .get("If-Unmodified-Since")
-                .unwrap()
-                .to_str()
-                .unwrap(),
+            headers.get(IF_UNMODIFIED_SINCE).unwrap().to_str().unwrap(),
             httpdate::fmt_http_date(unmodified)
         );
     }

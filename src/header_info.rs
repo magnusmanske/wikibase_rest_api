@@ -1,3 +1,4 @@
+use reqwest::header::{HeaderMap, ETAG, LAST_MODIFIED};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, Default, PartialEq, Copy)]
@@ -9,13 +10,13 @@ pub struct HeaderInfo {
 impl HeaderInfo {
     /// Constructs a new `HeaderInfo` object from a `HeaderMap` (from a `reqwest::Response`).
     /// The revision ID is taken from the `ETag`, which may be strong (`"123"`) or weak (`W/"123"`).
-    pub fn from_header(header: &reqwest::header::HeaderMap) -> Self {
+    pub fn from_header(header: &HeaderMap) -> Self {
         let revision_id = header
-            .get("ETag")
+            .get(ETAG)
             .and_then(|v| v.to_str().ok())
             .and_then(Self::revision_from_etag);
         let last_modified = header
-            .get("Last-Modified")
+            .get(LAST_MODIFIED)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| httpdate::parse_http_date(s).ok());
         Self {
@@ -45,14 +46,13 @@ impl HeaderInfo {
 mod tests {
     use super::*;
     use http::HeaderValue;
-    use reqwest::header::HeaderMap;
 
     #[test]
     fn test_header_info() {
         let mut headers = HeaderMap::new();
-        headers.insert("ETag", HeaderValue::from_str("1234567890").unwrap());
+        headers.insert(ETAG, HeaderValue::from_str("1234567890").unwrap());
         headers.insert(
-            "Last-Modified",
+            LAST_MODIFIED,
             HeaderValue::from_str("Wed, 21 Oct 2015 07:28:00 GMT").unwrap(),
         );
         let hi = HeaderInfo::from_header(&headers);
@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn test_header_info_weak_etag() {
         let mut headers = HeaderMap::new();
-        headers.insert("ETag", HeaderValue::from_static(r#"W/"2550809167""#));
+        headers.insert(ETAG, HeaderValue::from_static(r#"W/"2550809167""#));
         assert_eq!(
             HeaderInfo::from_header(&headers).revision_id(),
             Some(2550809167)
